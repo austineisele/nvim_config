@@ -1,11 +1,7 @@
 return {
   {
     "folke/tokyonight.nvim",
-    lazy = false,
-    priority = 1000,
+    lazy = true, -- loads automatically on :colorscheme tokyonight
     opts = {},
-
-	config = function()
-	end
   },
 }

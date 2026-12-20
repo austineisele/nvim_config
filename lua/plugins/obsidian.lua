@@ -2,14 +2,13 @@ return {
 	"epwalsh/obsidian.nvim",
 	version = "*", -- recommended, use latest release instead of latest commit
 	lazy = true,
-	ft = "markdown",
-	-- Replace the above line with this if you only want to load obsidian.nvim for markdown files in your vault:
-	-- event = {
-	--   -- If you want to use the home shortcut '~' here you need to call 'vim.fn.expand'.
-	--   -- E.g. "BufReadPre " .. vim.fn.expand "~" .. "/my-vault/**.md"
-	--   "BufReadPre path/to/my-vault/**.md",
-	--   "BufNewFile path/to/my-vault/**.md",
-	-- },
+	-- Only for markdown inside the vaults (loading it pulls in nvim-cmp and
+	-- re-runs markdown syntax, which made every .md file open slowly).
+	event = {
+		"BufReadPre " .. vim.fs.normalize(vim.fn.expand("~")) .. "/vaults/**.md",
+		"BufNewFile " .. vim.fs.normalize(vim.fn.expand("~")) .. "/vaults/**.md",
+	},
+	cmd = { "ObsidianOpen", "ObsidianNew", "ObsidianSearch", "ObsidianQuickSwitch", "ObsidianToday", "ObsidianWorkspace" },
 	dependencies = {
 		-- Required.
 		"nvim-lua/plenary.nvim",
@@ -25,10 +24,6 @@ return {
 			{
 				name = "work",
 				path = "~/vaults/work",
-			},
-			{
-				name = "sermons",
-				path = "~/vaults/Sermons",
 			},
 		},
 

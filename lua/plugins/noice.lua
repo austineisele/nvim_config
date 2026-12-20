@@ -1,36 +1,27 @@
+-- Notifications are handled by snacks.notifier (snacks.lua); noice only does
+-- the cmdline/messages UI, so nvim-notify is no longer needed.
 return {
-  {
-    "folke/noice.nvim",
-    dependencies = {
-      "MunifTanjim/nui.nvim",
-      "rcarriga/nvim-notify",
-    },
-    config = function()
-      require("noice").setup({
-        -- add any options here
-        routes = {
-          {
-            filter = {
-              event = 'msg_show',
-              any = {
-                { find = '%d+L, %d+B' },
-                { find = '; after #%d+' },
-                { find = '; before #%d+' },
-                { find = '%d fewer lines' },
-                { find = '%d more lines' },
-              },
-            },
-            opts = { skip = true },
-          }
-        },
-      })
-    end,
+  "folke/noice.nvim",
+  event = "VeryLazy",
+  dependencies = {
+    "MunifTanjim/nui.nvim",
   },
-  "rcarriga/nvim-notify",
-    config = function()
-      require("notify").setup({
-        background_colour = "#000001",
-        enabled = true,
-      })
-    end
+  opts = {
+    notify = { enabled = false }, -- leave vim.notify to snacks.notifier
+    routes = {
+      {
+        filter = {
+          event = 'msg_show',
+          any = {
+            { find = '%d+L, %d+B' },
+            { find = '; after #%d+' },
+            { find = '; before #%d+' },
+            { find = '%d fewer lines' },
+            { find = '%d more lines' },
+          },
+        },
+        opts = { skip = true },
+      }
+    },
+  },
 }

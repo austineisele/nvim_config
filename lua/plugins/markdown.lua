@@ -7,15 +7,8 @@ return {
   },
 
   init = function()
-    vim.api.nvim_exec(
-      [[
-function OpenMarkdownPreview (url)
-    execute "silent ! open -a Safari " . a:url
-endfunction
-]],
-      false
-    )
-    vim.g.mkdp_browserfunc = "OpenMarkdownPreview"
+    -- No mkdp_browserfunc: the plugin opens the preview in the default
+    -- browser on Windows (the old one ran macOS's `open -a Safari`).
     vim.g.mkdp_filetypes = { "markdown" }
     vim.g.mkdp_echo_preview_url = 1
   end,

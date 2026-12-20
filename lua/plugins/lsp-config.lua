@@ -1,71 +1,123 @@
--- nvim 0.11+ LSP setup using only `vim.lsp.config` and `vim.lsp.enable`
--- Removed deprecated `require("lspconfig/util")`
--- Removed Razor (rzls) and Roslyn setup as requested
--- See :help lsp and https://github.com/neovim/nvim-lspconfig
+-- LSP setup runs when the first file buffer opens (BufReadPre/BufNewFile), not
+-- while lazy.nvim parses specs: doing it at spec time loaded vim.lsp and
+-- cmp_nvim_lsp before the first screen was drawn (~30 ms).
+--
+-- C# is NOT configured here: easy-dotnet.nvim runs its own Roslyn client
+-- (plugins/easy-dotnet.lua).
 
--- Shared on_attach and capabilities -----------------------------------------
-local on_attach = function(client, bufnr)
-	vim.api.nvim_buf_create_user_command(bufnr, "Format", function(_)
-		vim.lsp.buf.format()
-	end, { desc = "Format current buffer with LSP" })
-
-	if client:supports_method("textDocument/foldingRange") then
-		vim.o.foldmethod = "expr"
-		vim.o.foldexpr = "v:lua.vim.lsp.foldexpr()"
+local function setup()
+	-- Shared capabilities (nvim-cmp) for every server, including easy-dotnet's Roslyn
+	local base_capabilities = vim.lsp.protocol.make_client_capabilities()
+	local cmp_ok, cmp = pcall(require, "cmp_nvim_lsp")
+	if cmp_ok then
+		base_capabilities = cmp.default_capabilities(base_capabilities)
 	end
-end
+	vim.lsp.config("*", { capabilities = base_capabilities })
 
-local capabilities = require("cmp_nvim_lsp").default_capabilities()
+	-- Capabilities for HTML/JSON that need snippet support merged with base caps
+	local capabilities_html = vim.tbl_deep_extend("force", base_capabilities, {
+		textDocument = {
+			completion = {
+				completionItem = { snippetSupport = true },
+			},
+		},
+	})
 
--- Helper to merge common fields into per-server configs
-local function with_common(cfg)
-	cfg = cfg or {}
-	cfg.capabilities = cfg.capabilities or capabilities
-	cfg.on_attach = cfg.on_attach or on_attach
-	return cfg
-end
+	-- clangd benefits from explicit offsetEncoding
+	local capabilities_clangd = vim.deepcopy(base_capabilities)
+	capabilities_clangd.offsetEncoding = { "utf-16" }
 
--- LUA ------------------------------------------------------------------------
-vim.lsp.config("lua_ls", with_common({}))
-vim.lsp.enable("lua_ls")
+	-- Per-attach setup for every client (was a per-server on_attach)
+	vim.api.nvim_create_autocmd("LspAttach", {
+		group = vim.api.nvim_create_augroup("user_lsp_attach", { clear = true }),
+		callback = function(args)
+			local client = vim.lsp.get_client_by_id(args.data.client_id)
+			if not client then
+				return
+			end
+			local bufnr = args.buf
 
--- C# (csharp_ls) -------------------------------------------------------------
-vim.lsp.config("csharp_ls", with_common({}))
-vim.lsp.enable("csharp_ls")
+			-- IMPORTANT: let none-ls/prettier handle formatting for TS/JS
+			if client.name == "ts_ls" or client.name == "tsserver" then
+				client.server_capabilities.documentFormattingProvider = false
+				client.server_capabilities.documentRangeFormattingProvider = false
+			end
 
--- Go (gopls) -----------------------------------------------------------------
-vim.lsp.config(
-	"gopls",
-	with_common({
+			vim.api.nvim_buf_create_user_command(bufnr, "Format", function(_)
+				vim.lsp.buf.format({
+					filter = function(c)
+						-- null-ls owns formatting for every filetype we care about
+						-- (csharpier for C#, prettier/stylua/rubocop elsewhere).
+						return c.name == "null-ls"
+					end,
+				})
+			end, { desc = "Format current buffer", force = true })
+
+			if client:supports_method("textDocument/foldingRange") then
+				vim.o.foldmethod = "expr"
+				vim.o.foldexpr = "v:lua.vim.lsp.foldexpr()"
+			end
+		end,
+	})
+
+	vim.lsp.inlay_hint.enable()
+
+	-- LUA ------------------------------------------------------------------------
+	vim.lsp.enable("lua_ls")
+
+	-- C / C++ (clangd) -----------------------------------------------------------
+	vim.lsp.config("clangd", {
+		cmd = { "clangd", "--background-index", "--clang-tidy" },
+		filetypes = { "c", "cpp", "objc", "objcpp", "cuda" },
+		root_markers = { "compile_commands.json", "compile_flags.txt", ".clangd", ".git" },
+		capabilities = capabilities_clangd,
+	})
+	vim.lsp.enable("clangd")
+
+	-- Go (gopls) -----------------------------------------------------------------
+	vim.lsp.config("gopls", {
 		cmd = { "gopls" },
 		filetypes = { "go", "gomod", "gowork", "gotmpl" },
 		root_markers = { "go.work", "go.mod", ".git" },
 	})
-)
-vim.lsp.enable("gopls")
+	vim.lsp.enable("gopls")
 
--- HTML -----------------------------------------------------------------------
-vim.lsp.config(
-	"html",
-	with_common({
-		capabilities = html_cap,
+	-- HTML -----------------------------------------------------------------------
+	vim.lsp.config("html", {
 		filetypes = { "html", "tmpl" },
+		capabilities = capabilities_html,
 	})
-)
-vim.lsp.enable("html")
+	vim.lsp.enable("html")
 
---tailwind---------------------------------------------------------------------
-vim.lsp.config(
-	"tailwind_ls",
-		with_common({
-			cmd = { "tailwindcss-language-server", "--stdio" },
+	-- Tailwind -------------------------------------------------------------------
+	vim.lsp.config("tailwind_ls", {
+		cmd = { "tailwindcss-language-server", "--stdio" },
+		-- Custom name, so lspconfig's defaults don't apply: without these it
+		-- attached to every buffer (Lua, Go, C#...) and started a Node server.
+		filetypes = {
+			"html",
+			"css",
+			"scss",
+			"javascriptreact",
+			"typescriptreact",
+			"svelte",
+			"razor",
+		},
+		root_markers = {
+			"tailwind.config.js",
+			"tailwind.config.ts",
+			"tailwind.config.cjs",
+			"tailwind.config.mjs",
+			"postcss.config.js",
+			"postcss.config.cjs",
+			"postcss.config.mjs",
+			"package.json",
+		},
 	})
-)
-vim.lsp.enable("tailwind_ls")
--- Emmet (emmet_ls) -----------------------------------------------------------
-vim.lsp.config(
-	"emmet_ls",
-	with_common({
+	vim.lsp.enable("tailwind_ls")
+
+	-- Emmet (emmet_ls) -----------------------------------------------------------
+	vim.lsp.config("emmet_ls", {
 		filetypes = {
 			"html",
 			"css",
@@ -84,17 +136,10 @@ vim.lsp.config(
 			},
 		},
 	})
-)
-vim.lsp.enable("emmet_ls")
+	vim.lsp.enable("emmet_ls")
 
--- Svelte ---------------------------------------------------------------------
-vim.lsp.config("svelte", with_common({}))
-vim.lsp.enable("svelte")
-
--- TypeScript/JavaScript ------------------------------------------------------
-vim.lsp.config(
-	"ts_ls",
-	with_common({
+	-- TypeScript/JavaScript ------------------------------------------------------
+	vim.lsp.config("ts_ls", {
 		cmd = { "typescript-language-server", "--stdio" },
 		filetypes = {
 			"typescript",
@@ -104,40 +149,12 @@ vim.lsp.config(
 			"javascriptreact",
 			"javascript.jsx",
 		},
-		root_markers = {
-			"tsconfig.json",
-			"jsconfig.json",
-			"package.json",
-			".git",
-		},
+		root_markers = { "tsconfig.json", "jsconfig.json", "package.json", ".git" },
 	})
-)
-vim.lsp.enable("ts_ls")
+	vim.lsp.enable("ts_ls")
 
--- Python (pyright) -----------------------------------------------------------
-vim.lsp.config(
-	"pyright",
-	with_common({
-		cmd = { "pyright-langserver", "--stdio" },
-		filetypes = { "python" },
-		single_file_support = true,
-		settings = {
-			python = {
-				analysis = {
-					autoSearchPaths = true,
-					diagnosticMode = "workspace",
-					useLibraryCodeForTypes = true,
-				},
-			},
-		},
-	})
-)
-vim.lsp.enable("pyright")
-
--- YAML -----------------------------------------------------------------------
-vim.lsp.config(
-	"yamlls",
-	with_common({
+	-- YAML -----------------------------------------------------------------------
+	vim.lsp.config("yamlls", {
 		settings = {
 			yaml = {
 				schemas = {
@@ -146,211 +163,79 @@ vim.lsp.config(
 			},
 		},
 	})
-)
-vim.lsp.enable("yamlls")
---lua ls support:
-local function lua_lsp_setup(capabilities)
-  return {
-    capabilities = capabilities,
-  }
+	vim.lsp.enable("yamlls")
+
+	-- JSON (jsonls) -------------------------------------------------------------
+	vim.lsp.config("jsonls", {
+		-- json5: easy-dotnet marks appsettings*.json / launchSettings.json as json5
+		filetypes = { "json", "jsonc", "json5" },
+		settings = {
+			json = {
+				validate = { enable = true },
+			},
+		},
+		capabilities = capabilities_html,
+	})
+	vim.lsp.enable("jsonls")
+
+	-- Keymaps & minor UX ---------------------------------------------------------
+	vim.keymap.set("n", "K", vim.lsp.buf.hover, {}) -- Hover
+	-- No <leader>gd here: it belongs to Snacks "Git Diff" (definition is `gd`).
+	-- Setting it here, now that this runs on the first file open, replaced Snacks' map.
+	vim.keymap.set("n", "<leader>gr", vim.lsp.buf.references, {})
+	vim.keymap.set("n", "<leader>ca", vim.lsp.buf.code_action, {})
+	vim.keymap.set("n", "<leader>rn", vim.lsp.buf.rename, { desc = "Rename symbol" })
+	vim.keymap.set("n", "<leader>ee", vim.diagnostic.open_float, {})
 end
-
---the csharp lsp install via mason
-local function csharp_lsp_setup(capabilities)
-  return {
-    capabilities = capabilities,
-  }
-end
---the rzls installed with the customer mason registry
-local function rzls_setup(capabilities)
-  return {
-    config = {
-      capabilities = capabilities,
-      on_attach = on_attach,
-    },
-  }
-end
-
---golang
-local function gopls_setup(on_attach, capabilities)
-  return {
-    config = {
-      on_attach = on_attach,
-      capabilities = capabilities,
-      cmd = { "gopls" },
-      filetypes = { "go", "gomod", "gowork", "gotmpl" },
-      root_dir = util.root_pattern("go.work", "go.mod", ".git"),
-    },
-  }
-end
-
---configuration for neovm lsp
-local function lsp_config(capabilities)
-  local lspconfig = require("lspconfig")
-  local capabilities = require("cmp_nvim_lsp").default_capabilities()
-  lspconfig.lua_ls.setup(lua_lsp_setup(capabilities))
-  lspconfig.csharp_ls.setup(csharp_lsp_setup(capabilities))
-  lspconfig.gopls.setup(gopls_setup(on_attach, capabilities))
-  local html_cap = vim.lsp.protocol.make_client_capabilities()
-  html_cap.textDocument.completion.completionItem.snippetSupport = true
-  lspconfig.html.setup({
-    on_attach = on_attach,
-    capabilities = html_cap,
-    filetypes = { "html", "tmpl", "svelte" },
-  })
-
-  require("lspconfig").svelte.setup({})
-
-  require("lspconfig")
-  lspconfig["ts_ls"].setup({})
-
-  require("rzls").setup(rzls_setup(capabilities))
-  require("roslyn").setup({
-    args = {
-      "--logLevel=Information",
-      "--extensionLogDirectory=" .. vim.fs.dirname(vim.lsp.get_log_path()),
-      "--razorSourceGenerator=" .. vim.fs.joinpath(
-        vim.fn.stdpath("data") --[[@as string]],
-        "mason",
-        "packages",
-        "roslyn",
-        "libexec",
-        "Microsoft.CodeAnalysis.Razor.Compiler.dll"
-      ),
-      "--razorDesignTimePath=" .. vim.fs.joinpath(
-        vim.fn.stdpath("data") --[[@as string]],
-        "mason",
-        "packages",
-        "rzls",
-        "libexec",
-        "Targets",
-        "Microsoft.NET.Sdk.Razor.DesignTime.targets"
-      ),
-    },
-    config = {
-      handlers = require("rzls.roslyn_handlers"),
-      settings = {
-        ["csharp|inlay_hints"] = {
-          csharp_enable_inlay_hints_for_implicit_object_creation = true,
-          csharp_enable_inlay_hints_for_implicit_variable_types = true,
-          csharp_enable_inlay_hints_for_lambda_parameter_types = true,
-          csharp_enable_inlay_hints_for_types = true,
-          dotnet_enable_inlay_hints_for_indexer_parameters = true,
-          dotnet_enable_inlay_hints_for_literal_parameters = true,
-          dotnet_enable_inlay_hints_for_object_creation_parameters = true,
-          dotnet_enable_inlay_hints_for_other_parameters = true,
-          dotnet_enable_inlay_hints_for_parameters = true,
-          dotnet_suppress_inlay_hints_for_parameters_that_differ_only_by_suffix = true,
-          dotnet_suppress_inlay_hints_for_parameters_that_match_argument_name = true,
-          dotnet_suppress_inlay_hints_for_parameters_that_match_method_intent = true,
-        },
-        ["csharp|code_lens"] = {
-          dotnet_enable_references_code_lens = true,
-        },
-      },
-    },
-    init = function()
-      vim.filetype.add({
-        extension = {
-          razor = "razor",
-          cshtml = "razor",
-        },
-      })
-    end,
-  })
-  require("lspconfig").pyright.setup({
-    cmd = { "pyright-langserver", "--stdio" },
-    filetypes = { "python" },
-    --root_dir = function(startpath)
-    --       return M.search_ancestors(startpath, matcher)
-    --  end,
-    settings = {
-      python = {
-        analysis = {
-          autoSearchPaths = true,
-          diagnosticMode = "workspace",
-          useLibraryCodeForTypes = true,
-        },
-      },
-    },
-    single_file_support = true,
-  })
-
-  require("lspconfig").yamlls.setup({
-    on_attach = on_attach,
-    capabilities = capabilities,
-    settings = {
-      yaml = {
-        schemas = {
-          ["https://raw.githubusercontent.com/OAI/OpenAPI-Specification/main/schemas/v3.0/schema.yaml"] = "/*",
-        },
-      },
-    },
-  })
-  vim.keymap.set("n", "K", vim.lsp.buf.hover, {}) --hover over to see definition
-  vim.keymap.set("n", "<leader>gd", vim.lsp.buf.definition, {})
-  vim.keymap.set("n", "<leader>gr", vim.lsp.buf.references, {})
-  vim.keymap.set("n", "<CR>,", vim.lsp.buf.code_action, {})
-  vim.lsp.inlay_hint.enable = true
-end
-
--- Keymaps & minor UX ---------------------------------------------------------
-vim.keymap.set("n", "K", vim.lsp.buf.hover, {})
-vim.keymap.set("n", "<leader>gd", vim.lsp.buf.definition, {})
-vim.keymap.set("n", "<leader>gr", vim.lsp.buf.references, {})
-vim.keymap.set("n", "<leader>ca", vim.lsp.buf.code_action, {})
-vim.keymap.set("n", "<leader>ee", vim.diagnostic.open_float, {})
-vim.lsp.inlay_hint.enable = true
 
 -- Plugins list ---------------------------------------------------------------
+-- Keep lspconfig installed (for its lsp/*.lua configs), but don't call its framework.
 return {
 	{
 		"williamboman/mason.nvim",
-		lazy = false,
+		-- mason/bin is put on PATH in init.lua, so servers start without loading mason
+		cmd = { "Mason", "MasonInstall", "MasonUninstall", "MasonUpdate", "MasonLog" },
 		config = function()
-			require("mason").setup({ PATH = "prepend" })
+			require("mason").setup({
+				PATH = "prepend",
+				registries = {
+					"github:mason-org/mason-registry",
+					"github:crashdummyy/mason-registry",
+				},
+			})
 		end,
-		registries = {
-			"github:mason-org/mason-registry",
-			"github:crashdummyy/mason-registry",
-		},
 	},
 	{
 		"williamboman/mason-lspconfig.nvim",
-		lazy = false,
-		opts = { auto_install = true },
+		lazy = true,
+		opts = {
+			auto_install = true,
+			-- We enable servers ourselves via vim.lsp.enable() above.
+			-- Without this, mason-lspconfig (v2) auto-enables EVERY installed
+			-- server, which attaches vtsls alongside ts_ls (two TS servers on
+			-- one buffer) and tailwindcss alongside tailwind_ls.
+			automatic_enable = false,
+		},
+	},
+	{
+		-- Pins non-LSP tools (formatters, debuggers) so a fresh machine
+		-- installs them automatically.
+		"WhoIsSethDaniel/mason-tool-installer.nvim",
+		event = "VeryLazy", -- after first paint
+		dependencies = { "williamboman/mason.nvim" },
+		opts = {
+			ensure_installed = {
+				-- NOTE: csharpier is NOT here — the internal NuGet feed 404s
+				-- on it, so it's installed globally instead:
+				--   dotnet tool install -g csharpier \
+				--     --add-source https://api.nuget.org/v3/index.json
+				"netcoredbg", -- C# debug adapter (used by easy-dotnet + nvim-dap)
+			},
+		},
 	},
 	{
 		"neovim/nvim-lspconfig",
-		lazy = false,
 		event = { "BufReadPre", "BufNewFile" },
-		config = function() end,
+		config = setup,
 	},
-  {
-    "williamboman/mason.nvim",
-    lazy = false,
-    config = function()
-      require("mason").setup({
-        PATH = "prepend",
-      })
-    end,
-    registries = {
-      "github:mason-org/mason-registry",
-      "github:crashdummyy/mason-registry",
-    },
-  },
-  {
-    "williamboman/mason-lspconfig.nvim",
-    lazy = false,
-    opts = {
-      auto_install = true,
-    },
-  },
-  {
-    "neovim/nvim-lspconfig",
-    lazy = false,
-    event = { "BufReadPre", "BufNewFile" },
-    config = lsp_config,
-  },
 }
-

@@ -15,10 +15,18 @@ return
       timeout = 3000,
     },
     picker = { enabled = true },
-    quickfile = { enabled = true },
+    quickfile = {
+      enabled = true,
+      -- quickfile starts treesitter before startup finishes; these grammars'
+      -- highlight queries take 300+ ms to compile (see treesitter.lua), so
+      -- let them paint with Vim syntax instead. "latex" is the default.
+      exclude = { "latex", "c_sharp", "razor" },
+    },
     scope = { enabled = true },
-    scroll = { enabled = true },
+    scroll = { enabled = false }, -- animated scrolling felt laggy; set true to bring back
     statuscolumn = { enabled = true },
+    -- Snacks.terminal() opens pwsh with the profile; 'shell' stays bash for :! (init.lua)
+    terminal = { shell = vim.g.terminal_shell },
     words = { enabled = true },
     styles = {
       notification = {

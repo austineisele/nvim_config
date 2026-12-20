@@ -25,7 +25,8 @@ return {
         -- direction = 'vertical' | 'horizontal' | 'window' | 'float',
         direction = "horizontal",
         close_on_exit = true, -- close the terminal window when the process exits
-        shell = zsh,      -- change the default shell
+        -- pwsh with the profile (init.lua: vim.g.terminal_shell); 'shell' stays bash for :!
+        shell = table.concat(vim.tbl_map(function(a) return a:find(" ") and ('"' .. a .. '"') or a end, vim.g.terminal_shell), " "),
         -- This field is only relevant if direction is set to 'float'
         float_opts = {
           -- The border key is *almost* the same as 'nvim_open_win'
